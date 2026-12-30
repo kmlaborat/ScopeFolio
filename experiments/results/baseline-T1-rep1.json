@@ -1,0 +1,29 @@
+{
+  "arm": "baseline",
+  "task": "T1",
+  "rep": 1,
+  "provider": "mx-vllm",
+  "modelId": "Muse-Glimmer-1.5-30B-NVFP4",
+  "sessionFile": "2026-12-30T15-00-26-121Z_baseline-T1-rep1.jsonl",
+  "turns": 6,
+  "readCalls": 3,
+  "scopefolioCalls": 0,
+  "grepCalls": 2,
+  "wholeFileReads": 0,
+  "dupReads": 0,
+  "readCoveredTarget": true,
+  "firstEditHit": true,
+  "firstEditTool": "replace",
+  "editErrors": 0,
+  "readChars": 24361,
+  "grepChars": 633,
+  "usageInput": 10956,
+  "usageOutput": 1364,
+  "completion": true,
+  "gt": {
+    "file": "src/partition.rs",
+    "line": 1643
+  },
+  "fixtureDir": "C:\\Users\\z440\\Desktop\\MyDevEnv\\wd\\projects\\ScopeFolio\\experiments\\fixtures\\baseline-T1-rep1",
+  "timestamp": "2026-12-30T15:01:56.459Z"
+}

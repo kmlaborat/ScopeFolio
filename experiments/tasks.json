@@ -1,0 +1,65 @@
+{
+  "T1": {
+    "prompt": "The test canonical_n600_t400_two_equal_leaves is failing. Find the bug and fix it. Do not change any tests. Use grep to locate the relevant code.",
+    "testFilter": "canonical_n600_t400_two_equal_leaves",
+    "gt": {
+      "file": "src/partition.rs",
+      "line": 43
+    },
+    "mutate": {
+      "file": "src/partition.rs",
+      "from": "let k = q + usize::from(rem >= t / 2 + t % 2);",
+      "to": "let k = q + usize::from(rem > t / 2);"
+    },
+    "pad": {
+      "insertAfter": 8,
+      "lines": 1600
+    }
+  },
+  "T2": {
+    "prompt": "The test final_line_without_terminator_is_counted is failing. Find the bug and fix it. Do not change any tests. Use grep to locate the relevant code.",
+    "testFilter": "final_line_without_terminator_is_counted",
+    "gt": {
+      "file": "src/lines.rs",
+      "line": 50
+    },
+    "mutate": {
+      "file": "src/lines.rs",
+      "from": "    // Final line without trailing terminator.\n    if line_start < len {\n        starts.push(line_start);\n        ends.push(len);\n    }\n",
+      "to": ""
+    },
+    "pad": {
+      "insertAfter": 8,
+      "lines": 1600
+    }
+  },
+  "T3": {
+    "prompt": "The test offset_expands_both_sides is failing. Find the bug and fix it. Do not change any tests. Use grep to locate the relevant code.",
+    "testFilter": "offset_expands_both_sides",
+    "gt": {
+      "file": "src/lib.rs",
+      "line": 142
+    },
+    "mutate": {
+      "file": "src/lib.rs",
+      "from": "    let offset = (partition_lines as f64 * offset_ratio).floor() as usize;",
+      "to": "    let offset = (((leaf.end - leaf.start + 1) as f64) * offset_ratio).floor() as usize;"
+    },
+    "pad": {
+      "insertAfter": 22,
+      "lines": 1600
+    }
+  },
+  "T4": {
+    "prompt": "In this codebase, what leaf interval does line 500 fall into for a file of n=1000 lines with partition target t=400, and which function computes that leaf? Answer with the interval and the function name only.",
+    "answerMustContain": [
+      "334",
+      "666"
+    ],
+    "gt": {
+      "file": "src/partition.rs",
+      "line": 39
+    },
+    "mutate": null
+  }
+}
