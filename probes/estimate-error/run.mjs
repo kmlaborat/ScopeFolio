@@ -33,6 +33,16 @@ const TARGETS = [
   { id: "lines_build", file: "src/lines.rs", name: "build", gt: [29, 61], insertAfter: 8 },
   { id: "lib_read", file: "src/lib.rs", name: "read", gt: [96, 158], insertAfter: 22 },
   { id: "render", file: "src/commands/render.rs", name: "render", gt: [15, 45], insertAfter: 8 },
+  { id: "render", file: "src/commands/render.rs", name: "render", gt: [15, 45], insertAfter: 8 },
+];
+const TARGETS_WIDENED = [
+  // Widened target types (start-known only): impl block, long test fn,
+  // structs, small fn in a new file. Ground truth brace-matched.
+  { id: "impl_partition_node", file: "src/partition.rs", name: "impl PartitionNode", gt: [20, 26], insertAfter: 8 },
+  { id: "invariant_grid_200k", file: "src/partition.rs", name: "invariant_grid_200k", gt: [256, 330], insertAfter: 8 },
+  { id: "line_map_struct", file: "src/lines.rs", name: "LineMap", gt: [11, 18], insertAfter: 8 },
+  { id: "read_result_struct", file: "src/lib.rs", name: "ReadResult", gt: [42, 50], insertAfter: 22 },
+  { id: "io_error_fn", file: "src/error.rs", name: "io_error", gt: [11, 17], insertAfter: 8 },
 ];
 
 const args = {};
@@ -42,6 +52,7 @@ for (let i = 2; i < process.argv.length; i += 2) {
 const model = args.model;
 const reps = Number(args.reps ?? 3);
 const condition = args.condition ?? "grep"; // grep | start-known
+const targetSet = args["target-set"] === "widened" ? TARGETS_WIDENED : TARGETS;
 const outPath = resolve(args.out ?? join(HERE, "results.jsonl"));
 if (!model) {
   console.error("usage: run.mjs --model <provider/id> --reps <n> [--out <path>]");
@@ -67,7 +78,7 @@ function buildFixture(target, runId) {
   const dir = join(HERE, "fixtures", runId);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "src", "commands"), { recursive: true });
-  for (const entry of ["src/lib.rs", "src/lines.rs", "src/partition.rs", "src/commands/render.rs"]) {
+  for (const entry of ["src/lib.rs", "src/lines.rs", "src/partition.rs", "src/error.rs", "src/commands/render.rs"]) {
     cpSync(join(ROOT, entry), join(dir, entry));
   }
   const targetPath = join(dir, target.file);
@@ -111,7 +122,7 @@ async function runOnce(target, model, rep) {
   let piArgs;
   if (condition === "start-known") {
     prompt = [
-      `In the file ${target.file}, the function named \`${target.name}\` starts at line ${gt[0]} (found by grep).`,
+      `In the file ${target.file}, the item named \`${target.name}\` starts at line ${gt[0]} (found by grep).`,
       `Without using any tools, estimate the line number of its closing brace (end of the definition, 1-based).`,
       `Reply with ONLY JSON, no other text: {"end": <number>}`,
     ].join("\n");
@@ -121,7 +132,7 @@ async function runOnce(target, model, rep) {
     ];
   } else {
     prompt = [
-      `In the file ${target.file}, find the function named \`${target.name}\`.`,
+      `In the file ${target.file}, find the item named \`${target.name}\`.`,
       `Use grep ONLY to locate it — do NOT use read, bash, or any other tool`,
       `that shows file contents. Based only on the grep results, estimate`,
       `the start and end line numbers (1-based, inclusive) of the function's`,
@@ -179,7 +190,7 @@ async function runOnce(target, model, rep) {
   return record;
 }
 
-for (const target of TARGETS) {
+for (const target of targetSet) {
   for (let rep = 1; rep <= reps; rep++) {
     await runOnce(target, model, rep);
   }
