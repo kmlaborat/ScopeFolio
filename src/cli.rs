@@ -19,10 +19,13 @@ pub enum Command {
         #[arg(long)]
         file: String,
 
-        /// Target line number (1-based).
-        #[arg(long)]
-        line: usize,
+        /// Target line number (1-based) for single-line mode.
+        #[arg(long, conflicts_with = "span", required_unless_present = "span")]
+        line: Option<usize>,
 
+        /// Span "a:b" (1-based, inclusive) for multi-line mode.
+        #[arg(long)]
+        span: Option<String>,
         /// Target number of lines per leaf partition (default: 400).
         #[arg(long, default_value_t = scopefolio::DEFAULT_PARTITION_LINES)]
         partition_lines: usize,

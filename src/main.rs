@@ -12,9 +12,10 @@ fn main() {
         Command::Read {
             file,
             line,
+            span,
             partition_lines,
             offset_ratio,
-        } => commands::read::execute(&file, line, partition_lines, offset_ratio),
+        } => commands::read::execute(&file, line, span.as_deref(), partition_lines, offset_ratio),
     };
 
     process::exit(exit_code);

@@ -59,7 +59,11 @@ pub enum ScopeFolioError {
     /// `partition_lines` is not a positive integer.
     InvalidPartitionLines,
     /// `offset_ratio` is not a finite value >= 0.
+    /// `offset_ratio` is not a finite value >= 0.
     InvalidOffsetRatio,
+    /// The requested span is invalid: `start < 1`, `end > n`, or
+    /// `start > end` (SPEC_v0.3.0-DRAFT §2.4, multi-line mode).
+    InvalidSpan,
     /// I/O or content error with a deterministic description.
     IoError(String),
 }
@@ -73,6 +77,7 @@ impl fmt::Display for ScopeFolioError {
                 write!(f, "INVALID_PARTITION_LINES")
             }
             ScopeFolioError::InvalidOffsetRatio => write!(f, "INVALID_OFFSET_RATIO"),
+            ScopeFolioError::InvalidSpan => write!(f, "INVALID_SPAN"),
             ScopeFolioError::IoError(msg) => write!(f, "{}", msg),
         }
     }
@@ -99,15 +104,85 @@ pub fn read(
     partition_lines: usize,
     offset_ratio: f64,
 ) -> Result<ReadResult, ScopeFolioError> {
-    // Validate configuration (SPEC_v0.2.0 §17, §18).
+    validate_config(partition_lines, offset_ratio)?;
+    // 1. Open the target file and validate its UTF-8 content.
+    let (raw, line_map) = load_file(file_path)?;
+    if line < 1 || line > line_map.line_count {
+        return Err(ScopeFolioError::InvalidLine);
+    }
+
+    // 2. Construct the binary partition tree.
+    let tree = partition::build_tree(line_map.line_count, partition_lines);
+
+    // 3. Find the leaf partition containing `line`.
+    let leaf = partition::find_leaf(&tree, line);
+
+    // 4. Expand the partition according to `offset_ratio`.
+    //    Offset is `floor(offset_ratio · partition_lines)` lines on each
+    //    side (SPEC_v0.2.0 §10). Computed in IEEE-754 f64; the exact
+    //    integer result follows for the standard ratios (e.g. 0.1·400 =
+    //    40.0 exactly in f64, floored to 40).
+    let offset = offset_lines(partition_lines, offset_ratio);
+
+    // 5. Clamp the resulting range to the file.
+    let start_line = leaf.start.saturating_sub(offset).max(1);
+    let end_line = (leaf.end + offset).min(line_map.line_count);
+
+    // 6. Return the selected lines, byte-for-byte (SPEC_v0.2.0 §14).
+    Ok(slice_range(&raw, &line_map, start_line, end_line))
+}
+
+/// Read the local scope for a span `[start, end]` from `file_path`
+/// (multi-line mode, SPEC_v0.3.0-DRAFT §2).
+///
+/// Returns `[start − o, end + o]`, clamped to the file, where
+/// `o = floor(offset_ratio · partition_lines)` — Model A: a symmetric
+/// buffer in leaf-size units, independent of the file size.
+/// A degenerate span `[line, line]` returns `[line − o, line + o]`,
+/// **not** the leaf (single-line mode is a different conversion).
+///
+/// Validation order mirrors single-line mode: configuration first,
+/// then file existence / UTF-8, then the span (`start < 1`,
+/// `end > n`, or `start > end` is `INVALID_SPAN`).
+pub fn read_span(
+    file_path: &str,
+    start: usize,
+    end: usize,
+    partition_lines: usize,
+    offset_ratio: f64,
+) -> Result<ReadResult, ScopeFolioError> {
+    validate_config(partition_lines, offset_ratio)?;
+
+    let (raw, line_map) = load_file(file_path)?;
+    if start < 1 || end > line_map.line_count || start > end {
+        return Err(ScopeFolioError::InvalidSpan);
+    }
+
+    let offset = offset_lines(partition_lines, offset_ratio);
+    let start_line = start.saturating_sub(offset).max(1);
+    let end_line = (end + offset).min(line_map.line_count);
+    Ok(slice_range(&raw, &line_map, start_line, end_line))
+}
+
+/// Shared configuration validation (SPEC_v0.2.0 §17, §18).
+fn validate_config(partition_lines: usize, offset_ratio: f64) -> Result<(), ScopeFolioError> {
     if partition_lines == 0 {
         return Err(ScopeFolioError::InvalidPartitionLines);
     }
     if !offset_ratio.is_finite() || offset_ratio < 0.0 {
         return Err(ScopeFolioError::InvalidOffsetRatio);
     }
+    Ok(())
+}
 
-    // 1. Open the target file.
+/// `floor(offset_ratio · partition_lines)` in IEEE-754 f64.
+fn offset_lines(partition_lines: usize, offset_ratio: f64) -> usize {
+    (partition_lines as f64 * offset_ratio).floor() as usize
+}
+
+/// Open the target file and build its line map (SPEC_v0.2.0 §11).
+/// Rejects non-UTF-8 content; bytes are returned unmodified.
+fn load_file(file_path: &str) -> Result<(Vec<u8>, lines::LineMap), ScopeFolioError> {
     let raw = fs::read(file_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             ScopeFolioError::FileNotFound
@@ -115,46 +190,24 @@ pub fn read(
             ScopeFolioError::IoError(error::io_error(error::map_io_error_read(&e)))
         }
     })?;
-
-    // 2. Determine its line structure (text content only; content is
-    //    returned byte-for-byte with no encoding modification).
     if std::str::from_utf8(&raw).is_err() {
         return Err(ScopeFolioError::IoError(error::io_error(
             error::IoErrorKind::InvalidUtf8,
         )));
     }
     let line_map = lines::build(&raw);
-    if line < 1 || line > line_map.line_count {
-        return Err(ScopeFolioError::InvalidLine);
-    }
+    Ok((raw, line_map))
+}
 
-    // 3. Construct the binary partition tree.
-    let tree = partition::build_tree(line_map.line_count, partition_lines);
-
-    // 4. Find the leaf partition containing `line`.
-    let leaf = partition::find_leaf(&tree, line);
-
-    // 5. Expand the partition according to `offset_ratio`.
-    //    Offset is `floor(offset_ratio · partition_lines)` lines on each
-    //    side (SPEC_v0.2.0 §10). Computed in IEEE-754 f64; the exact
-    //    integer result follows for the standard ratios (e.g. 0.1·400 =
-    //    40.0 exactly in f64, floored to 40).
-    let offset = (partition_lines as f64 * offset_ratio).floor() as usize;
-
-    // 6. Clamp the resulting range to the file.
-    let start_line = leaf.start.saturating_sub(offset).max(1);
-    let end_line = (leaf.end + offset).min(line_map.line_count);
-
-    // 7. Return the selected lines, byte-for-byte (SPEC_v0.2.0 §14).
+/// Extract lines `start_line..=end_line` byte-for-byte.
+fn slice_range(raw: &[u8], line_map: &lines::LineMap, start_line: usize, end_line: usize) -> ReadResult {
     let (byte_start, _) = line_map.byte_range(start_line);
     let (_, byte_end) = line_map.byte_range(end_line);
-    let content = raw[byte_start..byte_end].to_vec();
-
-    Ok(ReadResult {
+    ReadResult {
         start_line,
         end_line,
-        content,
-    })
+        content: raw[byte_start..byte_end].to_vec(),
+    }
 }
 
 #[cfg(test)]
@@ -381,5 +434,73 @@ mod tests {
             ),
             "IO_ERROR: read failure"
         );
+    }
+    // ── Multi-line mode (SPEC_v0.3.0-DRAFT §2) ───────────────────
+
+    #[test]
+    fn read_span_returns_exact_span_without_buffer() {
+        // n=1000, r=0 → [100, 200] exactly (not the leaf [1, 333]).
+        let content: String = (1..=1000).map(|i| format!("{i}\n")).collect();
+        let (_dir, path) = temp_file(&content);
+        let result = read_span(path.to_str().unwrap(), 100, 200, 400, 0.0).unwrap();
+        assert_eq!((result.start_line, result.end_line), (100, 200));
+        let expected: String = (100..=200).map(|i| format!("{i}\n")).collect();
+        assert_eq!(result.content, expected.as_bytes());
+    }
+
+    #[test]
+    fn read_span_buffer_expands_both_sides() {
+        // r=0.05, t=400 → buffer 20: [330, 340] → [310, 360].
+        let content: String = (1..=1000).map(|i| format!("{i}\n")).collect();
+        let (_dir, path) = temp_file(&content);
+        let result = read_span(path.to_str().unwrap(), 330, 340, 400, 0.05).unwrap();
+        assert_eq!((result.start_line, result.end_line), (310, 360));
+    }
+
+    #[test]
+    fn read_span_clamps_at_file_bounds() {
+        let content: String = (1..=1000).map(|i| format!("{i}\n")).collect();
+        let (_dir, path) = temp_file(&content);
+        let result = read_span(path.to_str().unwrap(), 1, 5, 400, 0.1).unwrap();
+        assert_eq!((result.start_line, result.end_line), (1, 45));
+        let result = read_span(path.to_str().unwrap(), 995, 1000, 400, 0.1).unwrap();
+        assert_eq!((result.start_line, result.end_line), (955, 1000));
+    }
+
+    #[test]
+    fn read_span_degenerate_span_is_not_a_leaf() {
+        // [500, 500] with r=0.1 → [460, 540], NOT the leaf [334, 666].
+        let content: String = (1..=1000).map(|i| format!("{i}\n")).collect();
+        let (_dir, path) = temp_file(&content);
+        let result = read_span(path.to_str().unwrap(), 500, 500, 400, 0.1).unwrap();
+        assert_eq!((result.start_line, result.end_line), (460, 540));
+    }
+
+    #[test]
+    fn read_span_always_contains_the_span() {
+        let content: String = (1..=2000).map(|i| format!("{i}\n")).collect();
+        let (_dir, path) = temp_file(&content);
+        for (a, b) in [(1, 1), (1, 2000), (399, 401), (1000, 1001), (1999, 2000)] {
+            let result = read_span(path.to_str().unwrap(), a, b, 400, 0.05).unwrap();
+            assert!(result.start_line <= a && b <= result.end_line, "span {a}-{b}");
+        }
+    }
+
+    #[test]
+    fn read_span_invalid_cases() {
+        let (_dir, path) = temp_file(b"A\nB\nC\n");
+        let p = path.to_str().unwrap();
+        assert!(matches!(read_span(p, 0, 2, 400, 0.0).unwrap_err(), ScopeFolioError::InvalidSpan));
+        assert!(matches!(read_span(p, 1, 4, 400, 0.0).unwrap_err(), ScopeFolioError::InvalidSpan));
+        assert!(matches!(read_span(p, 3, 2, 400, 0.0).unwrap_err(), ScopeFolioError::InvalidSpan));
+        // Configuration errors take precedence over span errors.
+        assert!(matches!(read_span(p, 0, 9, 0, 0.0).unwrap_err(), ScopeFolioError::InvalidPartitionLines));
+        // File errors precede span errors.
+        assert!(matches!(read_span("no/such/file.txt", 0, 9, 400, 0.0).unwrap_err(), ScopeFolioError::FileNotFound));
+    }
+
+    #[test]
+    fn read_span_error_display_code() {
+        assert_eq!(format!("{}", ScopeFolioError::InvalidSpan), "INVALID_SPAN");
     }
 }
