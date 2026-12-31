@@ -91,3 +91,45 @@ Model C (independent):
   data before any new runs.
 - Default `r` remains **OPEN** (see `REPORT.md`,
   `REPORT-WIDENED.md`).
+
+## Addendum: file-size dependence check (requested verification)
+
+1. **File line counts.** All start-known runs used padded
+   fixtures (+1,600 filler lines): `src/partition.rs` 393→1993
+   (24 runs), `src/lines.rs` 106→1706 (12), `src/lib.rs`
+   385→1985 (12), `src/commands/render.rs` 45→1645 (6),
+   `src/error.rs` 32→1632 (6). Padded sizes span only
+   1632–1993 lines — a narrow band; no small-file or
+   very-large-file evidence exists.
+2. **Buffer does not depend on file size.** The buffer is
+   `floor(r · t)` where `t` is `partition_lines` (the target
+   leaf size), **not** the file line count `n`. In every
+   run `t = 400`, so `r = 0.05` → 20 lines and
+   `r = 0.1` → 40 lines on every file. The buffer grows
+   only if the caller raises `t` (e.g. `t = 10,000` would
+   give ±500 at `r = 0.05`) — a caller choice, not a
+   property of large files.
+3. **Excess reading by file** (returned − true span,
+   buffer included):
+
+   | File (padded n) | r=0.05 mean excess | r=0.1 mean excess | coverage r=0.05 → r=0.1 |
+   |---|---:|---:|---|
+   | partition.rs (1993) | 108 | 148 | 88% → 96% |
+   | lines.rs (1706) | 98 | 138 | 100% → 100% |
+   | lib.rs (1985) | 43 | 83 | 92% → 100% |
+   | render.rs (1645) | 195 | 235 | 100% → 100% |
+   | error.rs (1632) | 60 | 100 | 100% → 100% |
+
+   Excess is driven by *overshoot* (estimates longer than
+   the truth), not by the buffer: the smallest file
+   (`render.rs`, 31-line target) has the largest excess
+   (mean 195 at r=0.05), while `lib.rs` has the least (43).
+   File size does not predict excess; target length does
+   (inverted: short targets overshoot most).
+4. **The 10 undershoot runs** are all on the two long
+   targets (`invariant_grid_200k` span 75: delta 9–50;
+   `lib::read` span 63: delta 9–28) plus one
+   `leaf_count` run (delta 6, estimated span length 1).
+   Largest shortfalls: Qwen4 on `invariant_grid_200k`
+   by 50 and 40 lines (estimates of 25 and 35 lines for a
+   75-line target).
